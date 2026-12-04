@@ -69,8 +69,13 @@ schema ErpAdminUiModule(webapp.WebAppModule):
         failureThreshold = 3
     }
 
-    extraVolumes = [{name = "platform-ca", configMap = {name = caConfigMap, optional = True}}] if caConfigMap else []
-    extraVolumeMounts = [{name = "platform-ca", mountPath = _CA_DIR, readOnly = True}] if caConfigMap else []
+    # The Nitro server writes nothing at runtime (sessions live in Valkey): read-only root filesystem,
+    # non-root `node` user (uid 1000 in node:alpine), no capabilities; /tmp for Node's own scratch files.
+    podSecurityContext = {runAsNonRoot = True, runAsUser = 1000, runAsGroup = 1000, seccompProfile = {$type = "RuntimeDefault"}}
+    containerSecurityContext = {readOnlyRootFilesystem = True, allowPrivilegeEscalation = False, capabilities = {drop = ["ALL"]}}
+
+    extraVolumes = [{name = "tmp", emptyDir = {sizeLimit = "64Mi"}}] + ([{name = "platform-ca", configMap = {name = caConfigMap, optional = True}}] if caConfigMap else [])
+    extraVolumeMounts = [{name = "tmp", mountPath = "/tmp"}] + ([{name = "platform-ca", mountPath = _CA_DIR, readOnly = True}] if caConfigMap else [])
 
     env = [
         {name = "NUXT_APP_BASE_URL", value = "${basePath}/"}

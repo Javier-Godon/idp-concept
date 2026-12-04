@@ -40,6 +40,9 @@ schema WebAppModule(component.Component):
     imagePullPolicy?: str = "IfNotPresent"
     extraVolumes?: [any]
     extraVolumeMounts?: [any]
+    # Optional Pod / container securityContext (e.g. non-root, read-only root filesystem).
+    podSecurityContext?: any
+    containerSecurityContext?: any
     # Expose the service through the platform API gateway (Gateway API HTTPRoute).
     route?: route_builder.RouteSpec
     # Additional manifests rendered with the module (e.g. an ApisixRoute when the API is exposed through APISIX).
@@ -72,6 +75,8 @@ schema WebAppModule(component.Component):
             serviceAccountName = _sa_name
         volumes = extraVolumes
         volumeMounts = extraVolumeMounts
+        podSecurityContext = podSecurityContext
+        containerSecurityContext = containerSecurityContext
     })
 
     _service = svc.build_service(svc.ServiceSpec {
