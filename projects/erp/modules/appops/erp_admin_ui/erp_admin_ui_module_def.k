@@ -9,7 +9,9 @@ tokens in Valkey (`<cacheNamespace>/erp-cache`) and proxies `/api/erp/**` to the
 the cluster (plain HTTP, no gateway hop). The browser only talks to its own origin.
 
 Secrets are referenced by name only and must exist in the application namespace:
-  - `<secretName>`  keys `oidc-client-secret` (Keycloak client secret), `app-secret` (>= 32 chars, Nuxt `appSecret`)
+  - `<secretName>`  keys `app-secret` (>= 32 chars, Nuxt `appSecret`) and the Keycloak client credentials:
+    `oidc-client-private-key` (EC P-256 PEM, private_key_jwt; the BFF serves its public key at <basePath>/auth/jwks.json
+    for the client's JWKS URL) and/or `oidc-client-secret` (client secret). The private key wins when both exist.
 Optional ConfigMap `<caConfigMap>` with key `ca.crt`: CA of the gateway certificate, trusted by Node.js when the
 BFF calls the public Keycloak issuer (self-signed on the dev site).
 """
@@ -83,7 +85,8 @@ schema ErpAdminUiModule(webapp.WebAppModule):
         {name = "NUXT_ERP_API_BASE_URL", value = _apiBase}
         {name = "NUXT_OIDC_ISSUER", value = _issuer}
         {name = "NUXT_OIDC_CLIENT_ID", value = oidcClientId}
-        {name = "NUXT_OIDC_CLIENT_SECRET", valueFrom = {secretKeyRef = {name = secretName, key = "oidc-client-secret"}}}
+        {name = "NUXT_OIDC_CLIENT_SECRET", valueFrom = {secretKeyRef = {name = secretName, key = "oidc-client-secret", optional = True}}}
+        {name = "NUXT_OIDC_CLIENT_PRIVATE_KEY", valueFrom = {secretKeyRef = {name = secretName, key = "oidc-client-private-key", optional = True}}}
         {name = "NUXT_OIDC_REDIRECT_URI", value = "${_appUrl}/auth/callback"}
         {name = "NUXT_OIDC_POST_LOGOUT_REDIRECT_URI", value = "${_appUrl}/"}
         {name = "NUXT_APP_SECRET", valueFrom = {secretKeyRef = {name = secretName, key = "app-secret"}}}

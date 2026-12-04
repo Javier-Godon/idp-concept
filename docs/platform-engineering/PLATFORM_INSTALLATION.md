@@ -380,6 +380,25 @@ When Keycloak moves under a path (`route.path: /iam`), every realm that sets a `
 3. The operator pulls Keycloak images with `Always` by default, which fails for images that only exist in the cluster; `keycloak_operator_deployment.yaml` sets `KC_OPERATOR_KEYCLOAK_IMAGE_PULL_POLICY=IfNotPresent` (tags are immutable). Apply it with `kubectl -n keycloak apply -f crossplane_v2/managed_resources/keycloak/kubernetes/keycloak_operator_deployment.yaml`. If a Keycloak pod is already stuck in `ImagePullBackOff`, delete it once: the StatefulSet does not replace a pod that never became ready.
 4. Realm settings (admin console → Realm settings, or the admin REST API): login theme `erp`; internationalization enabled with `es` (default) and `en`, so the theme shows Spanish by default with a language switcher.
 
+**Operator security (realm `railway`).** `scripts/erp_keycloak_operator_security.py` applies, idempotently and through the admin REST API (Python standard library only; credentials only from the environment):
+
+```bash
+export KEYCLOAK_URL=https://<platform host>/iam KEYCLOAK_INSECURE_TLS=1   # self-signed dev certificate
+export KEYCLOAK_ADMIN_USERNAME=<master admin> KEYCLOAK_ADMIN_PASSWORD=<password>
+python3 scripts/erp_keycloak_operator_security.py --operator-mfa \
+  --private-key-jwt erp-owner-admin-bff=http://erp-owner-admin.erp-backend.svc.cluster.local:3000/owner/auth/jwks.json
+```
+
+- `--operator-mfa`: browser flow `browser-operator-mfa` (copy of `browser`; becomes the realm's browser flow). Users with the realm role `platform_admin` must pass the OTP Form after the password (no OTP yet → *Configure OTP*); the optional 2FA of everybody else is unchanged. The executions emit `amr` (`pwd`, `otp`, max age 10 h, the SSO maximum: without a max age Keycloak drops `otp` from tokens issued later, including every refresh) and an `amr` mapper on the owner console clients puts it in their tokens. The owner console's BFF refuses operator tokens without a second factor.
+- `--private-key-jwt CLIENT_ID=JWKS_URL`: the client authenticates with *Signed JWT* (ES256) using the keys the BFF publishes at `<basePath>/auth/jwks.json` (in-cluster Service URL, like back-channel logout). Deploy the UI with `oidc-client-private-key` in its secret **before** switching the client; the secret then stops working for that client. Key rotation: replace the secret key and restart the UI (the new key has a new `kid`; Keycloak refetches the JWKS).
+
+```bash
+kubectl -n erp-backend patch secret erp-owner-admin --type merge -p \
+  "{\"data\":{\"oidc-client-private-key\":\"$(openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt | base64 -w0)\"}}"
+```
+
+The tenant administration supports the same client authentication from image `v0.1.0-8a1011e` on; switch `erp-tenant-admin-bff` (`…/admin/auth/jwks.json`) once such an image is deployed.
+
 Valkey Admin (`adminUi` on `XValkeyInstance`, served at `https://<platform host>/valkey-admin/`) is published through the gateway and has no login of its own, so the route is protected by an Envoy Gateway basic-auth `SecurityPolicy`. Create the Secret out of band in the cache namespace before the XR syncs (until it exists the gateway rejects requests, it never serves the UI unauthenticated):
 
 ```bash
