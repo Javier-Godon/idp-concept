@@ -398,7 +398,8 @@ When Keycloak moves under a path (`route.path: /iam`), every realm that sets a `
 export KEYCLOAK_URL=https://<platform host>/iam KEYCLOAK_INSECURE_TLS=1   # self-signed dev certificate
 export KEYCLOAK_ADMIN_USERNAME=<master admin> KEYCLOAK_ADMIN_PASSWORD=<password>
 python3 scripts/erp_keycloak_operator_security.py --operator-mfa \
-  --private-key-jwt erp-owner-admin-bff=http://erp-owner-admin.erp-backend.svc.cluster.local:3000/owner/auth/jwks.json
+  --private-key-jwt erp-owner-admin-bff=http://erp-owner-admin.erp-backend.svc.cluster.local:3000/owner/auth/jwks.json \
+  --private-key-jwt erp-tenant-admin-bff=http://erp-tenant-admin.erp-backend.svc.cluster.local:3000/admin/auth/jwks.json
 ```
 
 - `--operator-mfa`: browser flow `browser-operator-mfa` (copy of `browser`; becomes the realm's browser flow). Users with the realm role `platform_admin` must pass the OTP Form after the password (no OTP yet → *Configure OTP*); the optional 2FA of everybody else is unchanged. The executions emit `amr` (`pwd`, `otp`, max age 10 h, the SSO maximum: without a max age Keycloak drops `otp` from tokens issued later, including every refresh) and an `amr` mapper on the owner console clients puts it in their tokens. The owner console's BFF refuses operator tokens without a second factor.
@@ -409,7 +410,7 @@ kubectl -n erp-backend patch secret erp-owner-admin --type merge -p \
   "{\"data\":{\"oidc-client-private-key\":\"$(openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt | base64 -w0)\"}}"
 ```
 
-The tenant administration supports the same client authentication from image `v0.1.0-8a1011e` on; switch `erp-tenant-admin-bff` (`…/admin/auth/jwks.json`) once such an image is deployed.
+Both UIs use it (the tenant administration from image `v0.1.0-8a1011e` on). A BFF whose secret carries `oidc-client-private-key` always signs a client assertion: if its Keycloak client still expects the secret, every login ends in `/auth/error` and the BFF logs `unauthorized_client`. Switch the client in the same change that deploys such an image.
 
 Valkey Admin (`adminUi` on `XValkeyInstance`, served at `https://<platform host>/valkey-admin/`) is published through the gateway and has no login of its own, so the route is protected by an Envoy Gateway basic-auth `SecurityPolicy`. Create the Secret out of band in the cache namespace before the XR syncs (until it exists the gateway rejects requests, it never serves the UI unauthenticated):
 
