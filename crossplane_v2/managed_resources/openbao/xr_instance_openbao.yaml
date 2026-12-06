@@ -1,37 +1,38 @@
-## OpenBao XR instance examples
----
+## Example XOpenBaoInstance (local dev). The XR is normally rendered by `koncept render crossplane`
+## (projects/platform); see docs/platform-engineering/PLATFORM_INSTALLATION.md (OpenBao).
 apiVersion: koncept.bluesolution.es/v1alpha1
 kind: XOpenBaoInstance
 metadata:
-  name: prod-openbao
+  name: openbao
 spec:
-  namespace: security-system
-  clusterName: prod-openbao
-  chartVersion: "0.8.1"
-  mode: ha
-  replicas: 3
-  storageSize: "50Gi"
-  storageClass: "fast-nvme"
-  uiEnabled: true
-  serviceType: ClusterIP
-  tlsDisable: false
-  environment: production
-  owner: security-team
----
-## Standalone mode (simpler, development)
-apiVersion: koncept.bluesolution.es/v1alpha1
-kind: XOpenBaoInstance
-metadata:
-  name: dev-openbao
-spec:
-  namespace: dev-security
-  chartVersion: "0.8.1"
-  mode: standalone
+  namespace: openbao
+  releaseName: openbao
+  chartVersion: "0.30.8"
+  imageTag: "2.7.3"
   replicas: 1
-  storageSize: "10Gi"
-  uiEnabled: true
-  serviceType: ClusterIP
-  tlsDisable: true
-  environment: development
-  owner: dev-team
-
+  storageSize: 1Gi
+  storageClass: local-path
+  seal:
+    secretName: openbao-static-seal
+    keyId: static-1
+  transit:
+    mount: transit
+    keys:
+      - name: pii-kek
+        type: aes256-gcm96
+  kubernetesAuth:
+    roles:
+      # ERP backend PII envelope encryption (VaultKeyProvider): new data keys + unwrap persisted ones.
+      - name: erp-backend
+        serviceAccounts:
+          - erp-backend-sa
+        namespaces:
+          - erp-backend
+        tokenTtl: 1h
+        transit:
+          - key: pii-kek
+            operations:
+              - datakey/plaintext
+              - decrypt
+  environment: local
+  owner: platform-team

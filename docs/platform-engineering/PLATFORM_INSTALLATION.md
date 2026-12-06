@@ -258,6 +258,62 @@ kubectl -n argocd rollout restart deployment argocd-server
 kubectl apply -f delivery/argocd/projects/erp-project.yaml -f delivery/argocd/applications/erp-dev-application.yaml
 ```
 
+### OpenBao (local development only)
+
+The local platform stack renders the existing `openbao-smoke` XOpenBaoInstance for Argo CD.
+It uses the `local-path` StorageClass, one Raft replica, OpenBao 2.7.3 and chart 0.30.8.
+The composition generates the static seal Secret once, initializes OpenBao and configures the
+`pii-kek` Transit key and the ERP backend Kubernetes auth role. Do not delete the seal Secret or
+data PVC: losing the seal key makes the stored data unrecoverable.
+
+This is **not production-ready**: the listener is HTTP, the seal key is stored alongside the
+data in Kubernetes, there is no backup, and the single replica is not highly available. The
+self-initialization does not retain a root token or recovery keys. A production deployment
+needs a separately designed trusted TLS certificate, external KMS/HSM seal, backup and recovery
+process, and multi-node HA. Do not store production secrets in this local instance.
+The current XRD accepts only `local` and `development` environments.
+
+After reviewing the API and composition, apply them and render the platform output:
+
+```bash
+kubectl apply -f crossplane_v2/managed_resources/openbao/xrd_openbao.yaml \
+  -f crossplane_v2/managed_resources/openbao/x_openbao.yaml
+koncept render crossplane --factory projects/platform/pre_releases/manifests/dev/factory \
+  --output projects/platform/pre_releases/manifests/dev/output
+```
+
+Commit and publish the rendered XR for the `platform-dev` Argo CD application to adopt it;
+local uncommitted output alone is not synced. For immediate local testing, after review apply
+the rendered `managed_resources/xopenbaoinstance-openbao-smoke.yaml` directly. Verify with:
+
+```bash
+kubectl wait --for=condition=Ready xopenbaoinstance/openbao-smoke --timeout=300s
+kubectl -n openbao-smoke wait --for=condition=Ready pod/openbao-smoke-0 --timeout=300s
+kubectl -n openbao-smoke exec openbao-smoke-0 -- bao status
+```
+
+The chart's StatefulSet uses `OnDelete`: after a chart or image upgrade, a deliberate pod
+restart is required to activate the new image. This interrupts the single local replica.
+If the seal bootstrap Job has failed, inspect the Job and pod events first; after fixing its
+cause, delete **only that Job** to allow Crossplane to recreate it. Never delete the seal
+Secret or PVC as a retry shortcut.
+
+Composition and pinned-chart regression test (requires Docker, Crossplane CLI, Helm and KCL
+dependencies):
+
+```bash
+cd cmd/koncept
+OPENBAO_COMPOSITION_TEST=1 go test ./internal/crossplane -run '^TestOpenBaoComposition$' -count=1
+```
+
+With the `crossplane-v2` minikube context active and `erp-backend-sa` present, run the
+opt-in runtime test to check initialization, the image version, Kubernetes authentication,
+and Transit datakey/decrypt without printing tokens or key material:
+
+```bash
+OPENBAO_RUNTIME_TEST=1 go test ./internal/crossplane -run '^TestOpenBaoLocalRuntime$' -count=1
+```
+
 ### APISIX API Gateway (Crossplane XAPIGateway)
 
 `projects/erp` renders an `XAPIGateway` (Apache APISIX 3.19.0, chart `apisix/apisix` 2.18.0, bundled etcd, Admin UI and the Apache `apisix-ingress-controller`). Envoy Gateway stays the edge and forwards `/api` and the Admin UI (`/apisix` → `/ui/`) to APISIX; read [API_GATEWAY_VS_GATEWAY_API.md](API_GATEWAY_VS_GATEWAY_API.md) first. Local etcd uses the `local-path` StorageClass (no Ceph/Longhorn needed on minikube).

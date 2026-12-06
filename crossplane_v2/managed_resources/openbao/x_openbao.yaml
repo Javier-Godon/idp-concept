@@ -1,12 +1,30 @@
-## OpenBao Composition — Helm chart deployment pattern
+## OpenBao Composition — official Helm chart (openbao/openbao) + configuration as code
 ##
-## OpenBao is the open-source Vault alternative (CNCF, not BUSL-licensed like Vault/VSO).
+## OpenBao (MPL-2.0, Linux Foundation) is the open-source fork of HashiCorp Vault and keeps its HTTP API, so
+## Vault clients (e.g. the ERP backend VaultKeyProvider) work unchanged.
+##
+## What the composition creates, in order (each step waits for the previous one to be Ready):
+##   1. Namespace `spec.namespace` (deletionPolicy Orphan: the seal key and the Raft data survive XR deletion).
+##   2. Static seal key: a one-shot Job (curlimages/curl, RBAC `create secrets` only) generates 32 random bytes
+##      inside the cluster and creates Secret `spec.seal.secretName` (key `key`, hex) if it does not exist
+##      (HTTP 409 = keep the existing key). The key is never rendered, logged or stored in Git.
+##   3. Helm Release: OpenBao in HA mode with integrated Raft storage on a PVC per replica (1 replica on dev),
+##      `seal "static"` reading the mounted key (auto-unseal on every restart) and an `initialize` stanza
+##      (self-initialization, once, on empty storage) that enables Kubernetes auth and creates the identity of
+##      the configuration Job (role/policy `<releaseName>-configurer`). No root token or recovery keys exist.
+##   4. Configuration Job `<releaseName>-configure-<revision>` (OpenBao image, Kubernetes auth login):
+##      idempotently enables Transit at `spec.transit.mount`, creates the non-exportable keys of
+##      `spec.transit.keys` (never deletes/trims them) and writes one policy + Kubernetes auth role per
+##      `spec.kubernetesAuth.roles` entry (update on <mount>/<operation>/<key> only). The revision is a hash of
+##      the script: changing the XR runs a new Job; Crossplane deletes the previous one.
+##
+## TLS: the listener is plain HTTP inside the cluster (local/development). Production must enable listener TLS
+## (cert-manager Certificate mounted into the server) and use a KMS/HSM seal instead of the static key.
+## A failed self-initialization is not retried by OpenBao: delete the data PVC(s) and the server pod to start over.
 ##
 ## Prerequisites:
-##   - Helm provider is installed
-##   - OpenBao Helm repository is added:
-##     helm repo add openbao https://openbao.github.io/openbao-helm
-##     helm repo update
+##   - provider-helm (ProviderConfig helm-provider), provider-kubernetes (ProviderConfig provider-kubernetes)
+##   - function-kcl, function-auto-ready
 
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
@@ -14,9 +32,10 @@ metadata:
   name: xopenbaoinstance-helm-composition
   annotations:
     koncept.io/deployment-method: "helm"
-    koncept.io/operator: "openbao"
-    koncept.io/license: "CNCF/Open-Source"
-    koncept.io/pattern: "helm-release"
+    koncept.io/chart: "openbao/openbao"
+    koncept.io/pattern: "helm-release-plus-config-job"
+    koncept.io/license: "MPL-2.0"
+    koncept.io/bridge-pattern: "false"
 spec:
   compositeTypeRef:
     apiVersion: koncept.bluesolution.es/v1alpha1
@@ -26,149 +45,400 @@ spec:
 
     - step: render-resources
       functionRef:
-        name: function-patch-and-transform
+        name: function-kcl
       input:
-        apiVersion: pt.fn.crossplane.io/v1beta1
-        kind: Resources
-        resources:
+        apiVersion: krm.kcl.dev/v1alpha1
+        kind: KCLInput
+        spec:
+          source: |
+            import crypto
+            import json
 
-          - name: ns-openbao
-            base:
-              apiVersion: kubernetes.crossplane.io/v1alpha2
-              kind: Object
-              spec:
-                providerConfigRef:
-                  name: provider-kubernetes
-                forProvider:
-                  manifest:
-                    apiVersion: v1
-                    kind: Namespace
-                    metadata:
-                      name: openbao
-                      labels:
-                        koncept.io/managed-by: crossplane
-            patches:
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.namespace
-                toFieldPath: spec.forProvider.manifest.metadata.name
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.owner
-                toFieldPath: spec.forProvider.manifest.metadata.labels["koncept.io/owner"]
+            _params = option("params")
+            _oxr = _params.oxr
+            _ocds = _params.ocds or {}
+            _x = _oxr.spec
+            _ns = _x.namespace
+            _rel = _x.releaseName or "openbao"
+            _replicas = _x.replicas or 1
+            _seal = _x.seal or {}
+            _seal_secret = _seal.secretName or "openbao-static-seal"
+            _transit = _x.transit or {}
+            _mount = _transit.mount or "transit"
+            _keys = _transit.keys or []
+            _roles = (_x.kubernetesAuth or {}).roles or []
+            _res = _x.resources or {}
+            _image = "quay.io/openbao/openbao:" + _x.imageTag
+            _curl_image = "docker.io/curlimages/curl:8.23.0"
+            _configurer = _rel + "-configurer"
+            _seal_bootstrap = _rel + "-seal-bootstrap"
+            _address = "http://" + _rel + "." + _ns + ".svc.cluster.local:8200"
 
-          - name: openbao-helm-release
-            base:
-              apiVersion: helm.crossplane.io/v1beta1
-              kind: Release
-              spec:
-                forProvider:
-                  namespace: openbao
-                  chart:
-                    name: openbao
-                    repository: https://openbao.github.io/openbao-helm
-                    version: "0.8.1"
-                  values:
-                    server:
-                      dev:
-                        enabled: false
-                      standalone:
-                        enabled: true
-                      ha:
-                        enabled: false
-                        replicas: 3
-                        raft:
-                          enabled: true
-                          setNodeId: true
-                      service:
-                        type: ClusterIP
-                      dataStorage:
-                        enabled: true
-                        size: 10Gi
-                    ui:
-                      enabled: true
-                    global:
-                      tlsDisable: false
-                providerConfigRef:
-                  name: provider-helm
-            patches:
-              - type: FromCompositeFieldPath
-                fromFieldPath: metadata.name
-                toFieldPath: metadata.name
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.clusterName
-                toFieldPath: metadata.name
-                policy:
-                  fromFieldPath: Optional
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.namespace
-                toFieldPath: spec.forProvider.namespace
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.chartVersion
-                toFieldPath: spec.forProvider.chart.version
-              # Mode configuration
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.mode
-                toFieldPath: spec.forProvider.values.server.standalone.enabled
-                transforms:
-                  - type: match
-                    match:
-                      patterns:
-                        - type: literal
-                          literal: standalone
-                          result: true
-                        - type: literal
-                          literal: ha
-                          result: false
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.mode
-                toFieldPath: spec.forProvider.values.server.ha.enabled
-                transforms:
-                  - type: match
-                    match:
-                      patterns:
-                        - type: literal
-                          literal: standalone
-                          result: false
-                        - type: literal
-                          literal: ha
-                          result: true
-              # Replica count
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.replicas
-                toFieldPath: spec.forProvider.values.server.ha.replicas
-              # Storage
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.storageSize
-                toFieldPath: spec.forProvider.values.server.dataStorage.size
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.storageClass
-                toFieldPath: spec.forProvider.values.server.dataStorage.storageClass
-                policy:
-                  fromFieldPath: Optional
-              # UI
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.uiEnabled
-                toFieldPath: spec.forProvider.values.ui.enabled
-              # Service type
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.serviceType
-                toFieldPath: spec.forProvider.values.server.service.type
-              # TLS
-              - type: FromCompositeFieldPath
-                fromFieldPath: spec.tlsDisable
-                toFieldPath: spec.forProvider.values.global.tlsDisable
+            _labels = {
+                "app.kubernetes.io/name" = "openbao"
+                "app.kubernetes.io/instance" = _rel
+                "koncept.io/managed-by" = "crossplane"
+                "koncept.io/environment" = _x.environment
+                if _x.owner:
+                    "koncept.io/owner" = _x.owner
+            }
+
+            _object = lambda name: str, manifest: {str:}, extra: {str:} -> {str:} {
+                {
+                    apiVersion = "kubernetes.crossplane.io/v1alpha2"
+                    kind = "Object"
+                    metadata.annotations = {
+                        "krm.kcl.dev/composition-resource-name" = name
+                    }
+                    spec = {
+                        providerConfigRef.name = "provider-kubernetes"
+                        forProvider.manifest = manifest
+                    } | extra
+                }
+            }
+
+            _is_ready = lambda name: str -> bool {
+                _conditions = _ocds[name]?.Resource?.status?.conditions or []
+                any c in _conditions {
+                    c.type == "Ready" and c.status == "True"
+                }
+            }
+
+            _job_readiness = {
+                readiness = {
+                    policy = "DeriveFromCelQuery"
+                    celQuery = "has(object.status.succeeded) && object.status.succeeded >= 1"
+                }
+            }
+
+            _pod_security = {
+                runAsNonRoot = True
+                runAsUser = 100
+                seccompProfile.$type = "RuntimeDefault"
+            }
+
+            _container_security = {
+                allowPrivilegeEscalation = False
+                readOnlyRootFilesystem = True
+                capabilities.drop = ["ALL"]
+            }
+
+            _job_resources = {
+                requests = {cpu = "10m", memory = "32Mi"}
+                limits = {cpu = "200m", memory = "128Mi"}
+            }
+
+            _metadata = lambda name: str -> {str:} {
+                {
+                    name = name
+                    namespace = _ns
+                    labels = _labels
+                }
+            }
+
+            # The namespace holds the seal key and the Raft data: it is orphaned (kept) when the XR is deleted.
+            _namespace = _object("namespace", {
+                apiVersion = "v1"
+                kind = "Namespace"
+                metadata = {
+                    name = _ns
+                    labels = _labels
+                }
+            }, {deletionPolicy = "Orphan"})
+
+            # --- Static seal key: generated once inside the cluster, never rendered nor stored in Git ---
+            _seal_script = r"""set -eu
+            sa=/var/run/secrets/kubernetes.io/serviceaccount
+            key=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+            if [ "$(printf %s "$key" | wc -c)" -ne 64 ]; then echo "could not generate a 32-byte seal key" >&2; exit 1; fi
+            b64=$(printf %s "$key" | base64 | tr -d '\n')
+            code=$(printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","labels":{"app.kubernetes.io/name":"openbao","app.kubernetes.io/component":"static-seal"}},"type":"Opaque","data":{"key":"%s"}}' "$SECRET_NAME" "$b64" \
+              | curl -sS -o /dev/null -w '%{http_code}' --cacert "$sa/ca.crt" \
+                  -H "Authorization: Bearer $(cat "$sa/token")" -H 'Content-Type: application/json' \
+                  -X POST --data-binary @- "https://kubernetes.default.svc/api/v1/namespaces/$NAMESPACE/secrets")
+            case "$code" in
+              201) echo "created the static seal key Secret $SECRET_NAME" ;;
+              409) echo "the static seal key Secret $SECRET_NAME already exists; left unchanged" ;;
+              *) echo "creating the Secret $SECRET_NAME failed with HTTP $code" >&2; exit 1 ;;
+            esac
+            """
+
+            _seal_sa = _object("seal-sa", {
+                apiVersion = "v1"
+                kind = "ServiceAccount"
+                metadata = _metadata(_seal_bootstrap)
+                automountServiceAccountToken = False
+            }, {})
+
+            # `create` only: the Job can neither read nor overwrite an existing key.
+            _seal_role = _object("seal-role", {
+                apiVersion = "rbac.authorization.k8s.io/v1"
+                kind = "Role"
+                metadata = _metadata(_seal_bootstrap)
+                rules = [{apiGroups = [""], resources = ["secrets"], verbs = ["create"]}]
+            }, {})
+
+            _seal_binding = _object("seal-rolebinding", {
+                apiVersion = "rbac.authorization.k8s.io/v1"
+                kind = "RoleBinding"
+                metadata = _metadata(_seal_bootstrap)
+                roleRef = {apiGroup = "rbac.authorization.k8s.io", kind = "Role", name = _seal_bootstrap}
+                subjects = [{kind = "ServiceAccount", name = _seal_bootstrap, namespace = _ns}]
+            }, {})
+
+            _seal_job = _object("seal-job", {
+                apiVersion = "batch/v1"
+                kind = "Job"
+                metadata = _metadata(_seal_bootstrap)
+                spec = {
+                    backoffLimit = 4
+                    activeDeadlineSeconds = 600
+                    template = {
+                        metadata.labels = _labels
+                        spec = {
+                            serviceAccountName = _seal_bootstrap
+                            automountServiceAccountToken = True
+                            restartPolicy = "Never"
+                            securityContext = _pod_security
+                            containers = [{
+                                name = "create-seal-key"
+                                image = _curl_image
+                                command = ["/bin/sh", "-c", _seal_script]
+                                env = [
+                                    {name = "SECRET_NAME", value = _seal_secret}
+                                    {name = "NAMESPACE", value = _ns}
+                                ]
+                                securityContext = _container_security
+                                resources = _job_resources
+                            }]
+                        }
+                    }
+                }
+            }, _job_readiness)
+
+            # --- OpenBao server (official chart): Raft storage, static auto-unseal, self-initialization ---
+            _configurer_policy = """path "sys/mounts" {
+              capabilities = ["read"]
+            }
+            path "sys/mounts/+" {
+              capabilities = ["create", "update", "read"]
+            }
+            path "+/keys/+" {
+              capabilities = ["create", "update", "read"]
+            }
+            path "sys/policies/acl/+" {
+              capabilities = ["create", "update", "read"]
+            }
+            path "sys/policies/acl/${_configurer}" {
+              capabilities = ["deny"]
+            }
+            path "auth/kubernetes/role/+" {
+              capabilities = ["create", "update", "read"]
+            }
+            path "auth/kubernetes/role/${_configurer}" {
+              capabilities = ["deny"]
+            }
+            """
+
+            _request = lambda operation: str, path: str, data: {str:} -> {str:} {
+                {
+                    operation = operation
+                    path = path
+                    data = data
+                }
+            }
+
+            _raft = {
+                path = "/openbao/data"
+                if _replicas > 1:
+                    retry_join = [{leader_api_addr = "http://${_rel}-${i}.${_rel}-internal:8200"} for i in range(_replicas)]
+            }
+
+            # Self-initialization runs once, on the first start with empty storage, and leaves no root token behind:
+            # it only creates the identity of the configuration Job (Kubernetes auth role + policy).
+            _server_config = {
+                ui = True
+                disable_mlock = True
+                listener = [{tcp = {address = "[::]:8200", cluster_address = "[::]:8201", tls_disable = True}}]
+                storage.raft = _raft
+                seal.static = {
+                    current_key_id = _seal.keyId or "static-1"
+                    current_key = "file:///openbao/seal/key"
+                }
+                service_registration.kubernetes = {}
+                initialize = [{
+                    bootstrap.request = [
+                        {"enable-kubernetes-auth" = _request("update", "sys/auth/kubernetes", {$type = "kubernetes"})}
+                        {"configure-kubernetes-auth" = _request("update", "auth/kubernetes/config", {kubernetes_host = "https://kubernetes.default.svc"})}
+                        {"configurer-policy" = _request("update", "sys/policies/acl/${_configurer}", {policy = _configurer_policy})}
+                        {"configurer-role" = _request("update", "auth/kubernetes/role/${_configurer}", {
+                            bound_service_account_names = [_configurer]
+                            bound_service_account_namespaces = [_ns]
+                            token_policies = [_configurer]
+                            token_ttl = "15m"
+                            token_max_ttl = "15m"
+                        })}
+                    ]
+                }]
+            }
+
+            _values = {
+                global.tlsDisable = True
+                injector.enabled = False
+                ui.enabled = False
+                server = {
+                    image = {
+                        registry = "quay.io"
+                        repository = "openbao/openbao"
+                        tag = _x.imageTag
+                    }
+                    resources = {
+                        requests = {cpu = _res.cpuRequest or "50m", memory = _res.memoryRequest or "128Mi"}
+                        limits = {cpu = _res.cpuLimit or "1", memory = _res.memoryLimit or "512Mi"}
+                    }
+                    dataStorage = {
+                        enabled = True
+                        size = _x.storageSize
+                        if _x.storageClass:
+                            storageClass = _x.storageClass
+                    }
+                    standalone.enabled = False
+                    ha = {
+                        enabled = True
+                        replicas = _replicas
+                        raft = {
+                            enabled = True
+                            setNodeId = True
+                            config = json.encode(_server_config)
+                        }
+                        disruptionBudget.enabled = _replicas > 1
+                    }
+                    # 0440: readable by the openbao group (fsGroup 1000) only.
+                    volumes = [{name = "static-seal", secret = {secretName = _seal_secret, defaultMode = 288}}]
+                    volumeMounts = [{name = "static-seal", mountPath = "/openbao/seal", readOnly = True}]
+                }
+            }
+
+            _release = {
+                apiVersion = "helm.crossplane.io/v1beta1"
+                kind = "Release"
+                # The external name is the Helm release name, which determines the chart Service names.
+                metadata.annotations = {
+                    "krm.kcl.dev/composition-resource-name" = "openbao"
+                    "crossplane.io/external-name" = _rel
+                }
+                spec = {
+                    providerConfigRef.name = "helm-provider"
+                    forProvider = {
+                        chart = {
+                            repository = "https://openbao.github.io/openbao-helm"
+                            name = "openbao"
+                            version = _x.chartVersion
+                        }
+                        namespace = _ns
+                        wait = True
+                        waitTimeout = "10m"
+                        values = _values
+                    }
+                }
+            }
+
+            # --- Configuration as code: Transit engine, keys, least-privilege policies and Kubernetes auth roles ---
+            # Every value below is pattern-validated by the XRD before it reaches the script.
+            _key_line = lambda name: str, keyType: str -> str {
+                "if bao read ${_mount}/keys/${name} >/dev/null 2>&1; then echo \"transit key ${name} exists\"; " \
+                + "else bao write ${_mount}/keys/${name} type=${keyType} exportable=false >/dev/null; echo \"created transit key ${name}\"; fi"
+            }
+
+            _role_policy = lambda role: {str:} -> str {
+                "".join(["path \"${_mount}/${op}/${t.key}\" {\n  capabilities = [\"update\"]\n}\n" for t in role.transit or [] for op in t.operations])
+            }
+
+            _role_lines = lambda role: {str:} -> str {
+                _ttl = role.tokenTtl or "1h"
+                _sas = ",".join(role.serviceAccounts)
+                _nss = ",".join(role.namespaces)
+                "bao policy write ${role.name} - >/dev/null <<'POLICY'\n" + _role_policy(role) + "POLICY\n" \
+                + "bao write auth/kubernetes/role/${role.name} bound_service_account_names=${_sas} bound_service_account_namespaces=${_nss} " \
+                + "token_policies=${role.name} token_ttl=${_ttl} token_max_ttl=${_ttl} >/dev/null\n" \
+                + "echo \"applied policy and kubernetes auth role ${role.name}\""
+            }
+
+            _configure_script = "\n".join([
+                "set -eu"
+                "i=0"
+                "until bao status >/dev/null 2>&1; do"
+                "  i=$((i + 1)); if [ \"$i\" -gt 120 ]; then echo \"OpenBao at $BAO_ADDR is not initialized and unsealed\" >&2; exit 1; fi"
+                "  echo \"waiting for OpenBao at $BAO_ADDR\"; sleep 5"
+                "done"
+                "BAO_TOKEN=$(bao write -field=token auth/kubernetes/login role=${_configurer} jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)"
+                "export BAO_TOKEN"
+                "if bao secrets list -format=json | grep -q '\"${_mount}/\"'; then echo \"transit engine mounted at ${_mount}/\"; " \
+                + "else bao secrets enable -path=${_mount} transit >/dev/null; echo \"enabled the transit engine at ${_mount}/\"; fi"
+            ] + [_key_line(k.name, k.type or "aes256-gcm96") for k in _keys] + [_role_lines(r) for r in _roles] + ["echo \"OpenBao configuration applied\"", ""])
+
+            _config_revision = crypto.sha256(_configure_script + _image)[:10]
+            _configure_job_name = "${_rel}-configure-${_config_revision}"
+            _configure_resource = "configure-job-${_config_revision}"
+
+            _configurer_sa = _object("configurer-sa", {
+                apiVersion = "v1"
+                kind = "ServiceAccount"
+                metadata = _metadata(_configurer)
+                automountServiceAccountToken = False
+            }, {})
+
+            # A new configuration gets a new Job (name = revision); Crossplane deletes the previous one.
+            _configure_job = _object(_configure_resource, {
+                apiVersion = "batch/v1"
+                kind = "Job"
+                metadata = _metadata(_configure_job_name)
+                spec = {
+                    backoffLimit = 4
+                    activeDeadlineSeconds = 900
+                    template = {
+                        metadata.labels = _labels
+                        spec = {
+                            serviceAccountName = _configurer
+                            automountServiceAccountToken = True
+                            restartPolicy = "Never"
+                            securityContext = _pod_security
+                            containers = [{
+                                name = "configure"
+                                image = _image
+                                command = ["/bin/sh", "-c", _configure_script]
+                                env = [
+                                    {name = "BAO_ADDR", value = _address}
+                                    {name = "HOME", value = "/tmp"}
+                                ]
+                                securityContext = _container_security
+                                resources = _job_resources
+                                volumeMounts = [{name = "tmp", mountPath = "/tmp"}]
+                            }]
+                            volumes = [{name = "tmp", emptyDir.medium = "Memory"}]
+                        }
+                    }
+                }
+            }, _job_readiness)
+
+            # Ordering: namespace -> seal key -> server -> configuration. Never drop a resource once composed.
+            _create_seal = _is_ready("namespace") or "seal-job" in _ocds
+            _create_release = _is_ready("seal-job") or "openbao" in _ocds
+            _create_configure = _is_ready("openbao") or _configure_resource in _ocds
+
+            _dxr = {
+                **_params.dxr
+                status = {
+                    address = _address
+                    configRevision = _config_revision
+                }
+            }
+
+            items = [_namespace, _dxr] \
+                + ([_seal_sa, _seal_role, _seal_binding, _seal_job] if _create_seal else []) \
+                + ([_release, _configurer_sa] if _create_release else []) \
+                + ([_configure_job] if _create_configure else [])
 
     - step: automatically-detect-readiness
       functionRef:
         name: function-auto-ready
-
-    - step: sequence-creation
-      functionRef:
-        name: function-sequencer
-      input:
-        apiVersion: sequencer.fn.crossplane.io/v1beta1
-        kind: Input
-        rules:
-          - sequence:
-              - ns-openbao
-              - openbao-helm-release
-

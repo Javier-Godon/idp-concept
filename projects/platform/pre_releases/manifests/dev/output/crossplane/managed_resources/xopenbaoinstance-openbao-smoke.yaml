@@ -1,0 +1,35 @@
+apiVersion: koncept.bluesolution.es/v1alpha1
+kind: XOpenBaoInstance
+metadata:
+    name: openbao-smoke
+spec:
+    chartVersion: 0.30.8
+    environment: local
+    imageTag: 2.7.3
+    kubernetesAuth:
+        roles:
+            - name: erp-backend
+              namespaces:
+                - erp-backend
+              serviceAccounts:
+                - erp-backend-sa
+              tokenTtl: 1h
+              transit:
+                - key: pii-kek
+                  operations:
+                    - datakey/plaintext
+                    - decrypt
+    namespace: openbao-smoke
+    owner: platform-team
+    releaseName: openbao-smoke
+    replicas: 1
+    seal:
+        keyId: static-1
+        secretName: openbao-static-seal
+    storageClass: local-path
+    storageSize: 1Gi
+    transit:
+        keys:
+            - name: pii-kek
+              type: aes256-gcm96
+        mount: transit
