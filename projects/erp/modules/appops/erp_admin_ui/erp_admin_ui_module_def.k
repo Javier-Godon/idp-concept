@@ -12,6 +12,8 @@ Secrets are referenced by name only and must exist in the application namespace:
   - `<secretName>`  keys `app-secret` (>= 32 chars, Nuxt `appSecret`) and the Keycloak client credentials:
     `oidc-client-private-key` (EC P-256 PEM, private_key_jwt; the BFF serves its public key at <basePath>/auth/jwks.json
     for the client's JWKS URL) and/or `oidc-client-secret` (client secret). The private key wins when both exist.
+The GHCR images are private: pods pull with the docker-registry Secret `<erpBackendPullSecret>` (the same one as
+the backend), through a dedicated ServiceAccount.
 Optional ConfigMap `<caConfigMap>` with key `ca.crt`: CA of the gateway certificate, trusted by Node.js when the
 BFF calls the public Keycloak issuer (self-signed on the dev site).
 """
@@ -75,6 +77,9 @@ schema ErpAdminUiModule(webapp.WebAppModule):
     # non-root `node` user (uid 1000 in node:alpine), no capabilities; /tmp for Node's own scratch files.
     podSecurityContext = {runAsNonRoot = True, runAsUser = 1000, runAsGroup = 1000, seccompProfile = {$type = "RuntimeDefault"}}
     containerSecurityContext = {readOnlyRootFilesystem = True, allowPrivilegeEscalation = False, capabilities = {drop = ["ALL"]}}
+
+    # Private GHCR image (CD publishes it): same pull Secret as the backend.
+    imagePullSecretName = configurations.erpBackendPullSecret
 
     extraVolumes = [{name = "tmp", emptyDir = {sizeLimit = "64Mi"}}] + ([{name = "platform-ca", configMap = {name = caConfigMap, optional = True}}] if caConfigMap else [])
     extraVolumeMounts = [{name = "tmp", mountPath = "/tmp"}] + ([{name = "platform-ca", mountPath = _CA_DIR, readOnly = True}] if caConfigMap else [])

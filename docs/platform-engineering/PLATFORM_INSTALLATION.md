@@ -330,8 +330,20 @@ kubectl -n erp-backend create configmap platform-ca \
   --from-literal=ca.crt="$(kubectl -n gateway-system get secret platform-gateway-tls -o jsonpath='{.data.ca\.crt}' | base64 -d)"
 ```
 
-Until their CD pipelines publish images, build them locally and load them into minikube with the tag pinned in
-`erpOwnerAdminVersion` / `erpTenantAdminVersion`:
+**Image delivery.** Each application repository publishes its image from CD: after CI is green on `main`, its
+Dagger pipeline (`dagger_go/`, GitHub-hosted `ubuntu-24.04` runner) re-runs the checks and e2e, builds the
+`Dockerfile` and pushes `ghcr.io/javier-godon/<repo>:v0.1.0-<sha7>-<yyyyMMdd-HHmm UTC>` and `latest` with the
+repository's `GITHUB_TOKEN`. The packages are private; the cluster pulls them with the docker-registry Secret
+`ghcr-secret` in `erp-backend` (`erpBackendPullSecret`, used by the backend and both admin UIs). Deploying is a
+GitOps step: pin the tag printed by the CD run (job summary / log) in `erpBackendVersion`, `erpOwnerAdminVersion`
+or `erpTenantAdminVersion`, render, commit and push; Argo CD syncs it.
+
+One-time GitHub setting per package: a package first pushed by hand (not by its repository's workflow) does not
+let that workflow write to it, and CD fails with `403 Forbidden` on the blob upload. Open the package on GitHub
+(Packages → `<package>` → Package settings → Manage Actions access), add the repository and give it the
+**Write** role. `erp-owner-admin-interface`, `erp-tenant-admin-interface` and `erp-keycloak` need it.
+
+Without CD (offline), the same image can be built and loaded by hand:
 
 ```bash
 docker build -t ghcr.io/javier-godon/erp-owner-admin-interface:<version> ../erp-owner-admin-interface

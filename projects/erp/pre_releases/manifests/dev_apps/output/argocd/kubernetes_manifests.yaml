@@ -240,6 +240,7 @@ spec:
         runAsUser: 1000
         seccompProfile:
           type: RuntimeDefault
+      serviceAccountName: erp-owner-admin-sa
       volumes:
       - emptyDir:
           sizeLimit: 64Mi
@@ -260,6 +261,14 @@ spec:
   selector:
     app: erp-owner-admin
   type: ClusterIP
+---
+apiVersion: v1
+imagePullSecrets:
+- name: ghcr-secret
+kind: ServiceAccount
+metadata:
+  name: erp-owner-admin-sa
+  namespace: erp-backend
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -397,6 +406,7 @@ spec:
         runAsUser: 1000
         seccompProfile:
           type: RuntimeDefault
+      serviceAccountName: erp-tenant-admin-sa
       volumes:
       - emptyDir:
           sizeLimit: 64Mi
@@ -417,6 +427,14 @@ spec:
   selector:
     app: erp-tenant-admin
   type: ClusterIP
+---
+apiVersion: v1
+imagePullSecrets:
+- name: ghcr-secret
+kind: ServiceAccount
+metadata:
+  name: erp-tenant-admin-sa
+  namespace: erp-backend
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
