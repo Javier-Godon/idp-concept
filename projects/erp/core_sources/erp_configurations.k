@@ -35,6 +35,11 @@ schema ErpConfigurations(base.BaseConfigurations):
     erpBackendDbSecret?: str
     erpBackendKeycloakSecret?: str
     erpBackendKeycloakRealm?: str
+    # OpenBao Transit for PII envelope encryption (the backend refuses to start without a durable key provider):
+    # in-cluster base URL, Kubernetes auth role bound to the backend service account, and the KEK name.
+    erpBackendOpenBaoUrl?: str
+    erpBackendOpenBaoRole?: str
+    erpBackendOpenBaoTransitKey?: str = "pii-kek"
     # ERP admin UIs (Nuxt SPA + Nitro BFF), published under sub-paths of erpUiHostname.
     erpUiHostname?: str
     # ConfigMap (key `ca.crt`) with the CA of the gateway certificate, created out of band in appsNamespace.

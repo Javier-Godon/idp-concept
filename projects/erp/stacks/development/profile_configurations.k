@@ -33,6 +33,9 @@ _erp_profile_configurations = cfg.ErpConfigurations {
     erpBackendDbSecret = "erp-backend-db"
     erpBackendKeycloakSecret = "erp-backend-keycloak"
     erpBackendKeycloakRealm = "railway"
+    # Local OpenBao (platform stack XOpenBaoInstance `openbao-smoke`): role `erp-backend` → SA erp-backend-sa.
+    erpBackendOpenBaoUrl = "http://openbao-smoke-active.openbao-smoke.svc.cluster.local:8200"
+    erpBackendOpenBaoRole = "erp-backend"
     # Admin UIs: owner console at /owner, tenant administration at /admin (Keycloak clients and the
     # `erp-*-admin` Secrets are created out of band — docs/platform-engineering/PLATFORM_INSTALLATION.md).
     # Images are built locally and loaded into minikube until their CD pipelines publish them (tag v0.1.0-<sha7>).

@@ -7,6 +7,9 @@ never wrapped in Crossplane. It consumes the curated data/identity services of t
     `<postgresDatabase>`; Flyway creates the per-bounded-context schemas on startup.
   - Keycloak: the operator-managed instance served at `<keycloakHostname><keycloakPath>`. Tokens are issued
     for the public URL (issuer); keys and admin calls go to the in-cluster Service `keycloakServiceName`.
+  - OpenBao: Transit key `<erpBackendOpenBaoTransitKey>` at `<erpBackendOpenBaoUrl>` for PII envelope encryption,
+    authenticated with Kubernetes auth role `<erpBackendOpenBaoRole>` (bound to the pod's service account). The
+    backend refuses to start without it (fail-closed key provider).
 
 The HTTP API listens on 8089 under the `/shopping` context path and is published at `<erpApiPath>` (default /api)
 through APISIX (an ApisixRoute rewrites the public prefix to the context path); Spring Boot Actuator listens on 9090.
@@ -96,4 +99,9 @@ schema ErpBackendModule(webapp.WebAppModule):
         {name = "KEYCLOAK_IAM_CLIENT_REALM", value = _realm}
         {name = "KEYCLOAK_ADMIN_CLIENT_SECRET", valueFrom = {secretKeyRef = {name = configurations.erpBackendKeycloakSecret, key = "admin-client-secret", optional = True}}}
         {name = "KEYCLOAK_IAM_CLIENT_SECRET", valueFrom = {secretKeyRef = {name = configurations.erpBackendKeycloakSecret, key = "iam-client-secret", optional = True}}}
+        # PII keys: OpenBao Transit with Kubernetes auth (projected service-account token); startup fails closed.
+        {name = "FRAMEWORK_CRYPTO_KEY_PROVIDER", value = "openbao"}
+        {name = "FRAMEWORK_CRYPTO_OPENBAO_BASE_URL", value = configurations.erpBackendOpenBaoUrl}
+        {name = "FRAMEWORK_CRYPTO_OPENBAO_KUBERNETES_ROLE", value = configurations.erpBackendOpenBaoRole}
+        {name = "FRAMEWORK_CRYPTO_OPENBAO_TRANSIT_KEY", value = configurations.erpBackendOpenBaoTransitKey}
     ]

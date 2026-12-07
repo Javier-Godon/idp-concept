@@ -51,6 +51,14 @@ spec:
               key: iam-client-secret
               name: erp-backend-keycloak
               optional: true
+        - name: FRAMEWORK_CRYPTO_KEY_PROVIDER
+          value: openbao
+        - name: FRAMEWORK_CRYPTO_OPENBAO_BASE_URL
+          value: http://openbao-smoke-active.openbao-smoke.svc.cluster.local:8200
+        - name: FRAMEWORK_CRYPTO_OPENBAO_KUBERNETES_ROLE
+          value: erp-backend
+        - name: FRAMEWORK_CRYPTO_OPENBAO_TRANSIT_KEY
+          value: pii-kek
         image: ghcr.io/javier-godon/erp-backend:v0.1.0-e672520-20261206-1719
         imagePullPolicy: IfNotPresent
         livenessProbe:
