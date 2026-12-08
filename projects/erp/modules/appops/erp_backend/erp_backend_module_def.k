@@ -104,4 +104,8 @@ schema ErpBackendModule(webapp.WebAppModule):
         {name = "FRAMEWORK_CRYPTO_OPENBAO_BASE_URL", value = configurations.erpBackendOpenBaoUrl}
         {name = "FRAMEWORK_CRYPTO_OPENBAO_KUBERNETES_ROLE", value = configurations.erpBackendOpenBaoRole}
         {name = "FRAMEWORK_CRYPTO_OPENBAO_TRANSIT_KEY", value = configurations.erpBackendOpenBaoTransitKey}
+        # Development evidence custody uses the S3-compatible local-disk adapter.
+        {name = "FRAMEWORK_STORAGE_S3_MODE", value = "local"}
+        {name = "FRAMEWORK_STORAGE_S3_ENABLED", value = "true"}
+        {name = "FRAMEWORK_STORAGE_S3_LOCAL_ROOT", value = "/tmp/local-object-storage"}
     ]

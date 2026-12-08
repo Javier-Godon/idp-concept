@@ -59,6 +59,12 @@ spec:
           value: erp-backend
         - name: FRAMEWORK_CRYPTO_OPENBAO_TRANSIT_KEY
           value: pii-kek
+        - name: FRAMEWORK_STORAGE_S3_MODE
+          value: local
+        - name: FRAMEWORK_STORAGE_S3_ENABLED
+          value: 'true'
+        - name: FRAMEWORK_STORAGE_S3_LOCAL_ROOT
+          value: /tmp/local-object-storage
         image: ghcr.io/javier-godon/erp-backend:v0.1.0-3e34343-20261208-1724
         imagePullPolicy: IfNotPresent
         livenessProbe:
