@@ -65,7 +65,7 @@ spec:
           value: 'true'
         - name: FRAMEWORK_STORAGE_S3_LOCAL_ROOT
           value: /tmp/local-object-storage
-        image: ghcr.io/javier-godon/erp-backend:v0.1.0-68b1f85-20261211-2016
+        image: ghcr.io/javier-godon/erp-backend:v0.1.0-d1871ef-20261213-1158
         imagePullPolicy: IfNotPresent
         livenessProbe:
           failureThreshold: 3
