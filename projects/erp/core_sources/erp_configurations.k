@@ -28,6 +28,7 @@ schema ErpConfigurations(base.BaseConfigurations):
     # erp-backend (Spring Boot API, Tier-1 GitOps YAML via the dev_apps pre-release)
     erpBackendImage?: str
     erpBackendVersion?: str
+    erpBackendPaymentsOutboxEnabled?: bool
     # Context path the application serves under, and the public prefix APISIX publishes it at.
     erpBackendPath?: str
     erpApiPath?: str

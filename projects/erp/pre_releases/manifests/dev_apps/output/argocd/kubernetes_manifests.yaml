@@ -65,7 +65,9 @@ spec:
           value: 'true'
         - name: FRAMEWORK_STORAGE_S3_LOCAL_ROOT
           value: /tmp/local-object-storage
-        image: ghcr.io/javier-godon/erp-backend:v0.1.0-9ad7fab-20261213-1457
+        - name: PAYMENTS_OUTBOX_SCHEDULER_ENABLED
+          value: 'true'
+        image: ghcr.io/javier-godon/erp-backend:v0.1.0-5ec3684-20261213-2241
         imagePullPolicy: IfNotPresent
         livenessProbe:
           failureThreshold: 3

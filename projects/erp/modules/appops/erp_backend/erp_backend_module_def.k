@@ -108,4 +108,4 @@ schema ErpBackendModule(webapp.WebAppModule):
         {name = "FRAMEWORK_STORAGE_S3_MODE", value = "local"}
         {name = "FRAMEWORK_STORAGE_S3_ENABLED", value = "true"}
         {name = "FRAMEWORK_STORAGE_S3_LOCAL_ROOT", value = "/tmp/local-object-storage"}
-    ]
+    ] + ([{name = "PAYMENTS_OUTBOX_SCHEDULER_ENABLED", value = "true"}] if configurations.erpBackendPaymentsOutboxEnabled else [])
