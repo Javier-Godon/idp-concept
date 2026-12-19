@@ -26,7 +26,7 @@ _erp_profile_configurations = cfg.ErpConfigurations {
     # Secrets are created out of band in appsNamespace (docs/platform-engineering/PLATFORM_INSTALLATION.md).
     appsNamespace = "erp-backend"
     erpBackendImage = "ghcr.io/javier-godon/erp-backend"
-    erpBackendVersion = "v0.1.0-5ec3684-20261213-2241"
+    erpBackendVersion = "v0.1.0-2c09d83-20261219-1715"
     # Approved for development: publish pending supplier-bill events to accounting.
     erpBackendPaymentsOutboxEnabled = True
     erpBackendPath = "/shopping"
@@ -49,7 +49,7 @@ _erp_profile_configurations = cfg.ErpConfigurations {
     erpOwnerAdminOidcClientId = "erp-owner-admin-bff"
     erpOwnerAdminSecret = "erp-owner-admin"
     erpTenantAdminImage = "ghcr.io/javier-godon/erp-tenant-admin-interface"
-    erpTenantAdminVersion = "v0.1.0-79d05e2-20261213-2259"
+    erpTenantAdminVersion = "v0.1.0-c66dc8d-20261219-1718"
     erpTenantAdminPath = "/admin"
     erpTenantAdminOidcClientId = "erp-tenant-admin-bff"
     erpTenantAdminSecret = "erp-tenant-admin"
