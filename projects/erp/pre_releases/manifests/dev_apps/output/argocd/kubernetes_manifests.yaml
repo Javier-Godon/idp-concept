@@ -67,7 +67,7 @@ spec:
           value: /tmp/local-object-storage
         - name: PAYMENTS_OUTBOX_SCHEDULER_ENABLED
           value: 'true'
-        image: ghcr.io/javier-godon/erp-backend:v0.1.0-26edeb4-20261219-1825
+        image: ghcr.io/javier-godon/erp-backend:v0.1.0-8afea20-20261220-1213
         imagePullPolicy: IfNotPresent
         livenessProbe:
           failureThreshold: 3
